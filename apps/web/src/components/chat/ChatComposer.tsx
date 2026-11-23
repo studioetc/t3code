@@ -119,6 +119,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { ComposerScheduledSends } from "./ComposerScheduledSends";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   composerOtherFilesForPresentation,
@@ -209,6 +210,8 @@ import {
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
+import { ComposerSendLaterButton } from "./ComposerSendLaterButton";
+import { draftStillHoldsScheduledPrompt } from "./sendLater.logic";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -1836,6 +1839,47 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
   // A compact footer gives the dictation capsule the whole row beside the send button.
   const dictationTakesFooter = isComposerFooterCompact && speechInput.state.phase !== "idle";
+  // Send later schedules plain text into this thread; it has no room in the narrowest footer.
+  const showSendLater =
+    pendingPrimaryAction === null &&
+    !isEditingQueuedMessage &&
+    !isComposerPrimaryActionsCompact &&
+    !dictationTakesFooter;
+  const sendLaterContentDisabledReason =
+    composerImages.length + composerFiles.length > 0 ||
+    composerDraft.persistedAttachments.length > 0 ||
+    composerTerminalContexts.length > 0 ||
+    composerPreviewAnnotations.length > 0 ||
+    composerReviewComments.length > 0 ||
+    composerThreadContexts.length > 0 ||
+    composerEnvironmentContexts.length > 0 ||
+    composerDraft.replyTo !== null ||
+    collectInlineContextIds(prompt).length > 0
+      ? "Send later supports text only"
+      : composerSendState.trimmedPrompt.length === 0
+        ? "Type a message to send later"
+        : null;
+  // The save can outlast a thread switch, so the clear targets the draft that was read.
+  const readSendLaterDraft = () => {
+    const target = composerDraftTarget;
+    const targetKey = composerDraftTargetKey;
+    const scheduledPrompt = promptRef.current.trim();
+    return {
+      prompt: scheduledPrompt,
+      clearIfUnchanged: () => {
+        const store = useComposerDraftStore.getState();
+        if (
+          !draftStillHoldsScheduledPrompt(store.getComposerDraft(target)?.prompt, scheduledPrompt)
+        )
+          return;
+        store.setPrompt(target, "");
+        if (composerDraftTargetKeyRef.current !== targetKey) return;
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      },
+    };
+  };
+  const readSendLaterDraftStable = useStableCallback(readSendLaterDraft);
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -2526,6 +2570,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )
     : bannerItems;
 
+  const composerAcceptsText =
+    !activePendingIsResponding &&
+    !(pendingUserInputs.length > 0 && !activePendingProgress?.activeQuestion) &&
+    !projectSelectionRequired;
   const insertComposerText = (
     text: string,
     position: "cursor" | "end",
@@ -2537,9 +2585,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ): boolean => {
     if (
       text.length === 0 ||
-      activePendingIsResponding ||
-      (pendingUserInputs.length > 0 && !activePendingProgress?.activeQuestion) ||
-      projectSelectionRequired ||
+      !composerAcceptsText ||
       (options?.citationCommentAnchor && !composerEditorRef.current)
     ) {
       return false;
@@ -2571,6 +2617,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
+  // The strip awaits the server around this write, so it targets the draft open at the click.
+  const restoreScheduledSend = (text: string) => {
+    const target = composerDraftTarget;
+    const targetKey = composerDraftTargetKey;
+    const showPrompt = (next: string) => {
+      if (composerDraftTargetKeyRef.current !== targetKey) return false;
+      promptRef.current = next;
+      setComposerCursor(collapseExpandedComposerCursor(next, next.length));
+      setComposerTrigger(detectComposerTrigger(next, next.length));
+      return true;
+    };
+    const before = useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "";
+    const restored = before.trim().length > 0 ? `${before}\n\n${text}` : text;
+    useComposerDraftStore.getState().setPrompt(target, restored);
+    if (showPrompt(restored)) scheduleComposerFocus();
+    return {
+      /** Takes the text back out unless the draft changed since; returns whether it did. */
+      undo: () => {
+        const store = useComposerDraftStore.getState();
+        if ((store.getComposerDraft(target)?.prompt ?? "") !== restored) return false;
+        store.setPrompt(target, before);
+        showPrompt(before);
+        return true;
+      },
+    };
+  };
+  const restoreScheduledSendStable = useStableCallback(restoreScheduledSend);
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
@@ -3325,6 +3398,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {activeThreadId && !hasBlockingComposerTopDrawer ? (
+            <ComposerScheduledSends
+              environmentId={environmentId}
+              threadId={activeThreadId}
+              canEdit={composerAcceptsText}
+              onEdit={restoreScheduledSendStable}
+            />
+          ) : null}
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
@@ -3736,6 +3817,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onCancelDownload={() => void speechInput.setup.cancelDownload()}
                       onStartRecording={() => void speechInput.setup.startRecording()}
                     />
+                    {showSendLater ? (
+                      <ComposerSendLaterButton
+                        environmentId={environmentId}
+                        thread={routeKind === "server" ? (activeThread ?? null) : null}
+                        contentDisabledReason={sendLaterContentDisabledReason}
+                        readDraft={readSendLaterDraftStable}
+                      />
+                    ) : null}
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>

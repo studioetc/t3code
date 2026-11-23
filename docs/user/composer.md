@@ -270,6 +270,18 @@ you had typed in the composer before starting the edit is restored afterwards. I
 message starts or is removed while you are editing, the edit ends: changed content moves into the
 composer when it is empty, and is discarded otherwise.
 
+## Send later
+
+On web and desktop, the clock button beside the send button sends your draft to this thread at a
+time you pick: choose a preset or enter a date and time. Send later takes text only, and a new
+thread needs its first message before you can schedule more. The server sends the message at
+that time even when no client is open. If the agent is working then, the message queues behind
+the current turn.
+
+Scheduled messages wait above the composer. **Send now** sends one without waiting, the pencil
+moves it back into the composer, and **Cancel** removes it. A message that could not be sent shows
+**Retry** and **Dismiss**.
+
 ## Commands and skills
 
 Type `/` for commands or `$` to add a skill from the selected environment and
