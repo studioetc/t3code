@@ -153,7 +153,7 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
           <PopoverTrigger
-            disabled={disabled}
+            disabled={busy}
             render={
               <Button
                 type="button"
@@ -170,7 +170,11 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
         <TooltipPopup>{disabledReason ?? gt`Send later`}</TooltipPopup>
       </Tooltip>
       <PopoverPopup side="top" align="end" padding="compact" {...menuProps}>
-        <SendLaterMenu busy={disabled} onSchedule={(runAt, now) => void schedule(runAt, now)} />
+        <SendLaterMenu
+          blockedReason={disabledReason}
+          busy={disabled}
+          onSchedule={(runAt, now) => void schedule(runAt, now)}
+        />
       </PopoverPopup>
     </Popover>
   );
@@ -184,6 +188,7 @@ const CUSTOM_TIME_PROBLEMS = {
 
 /** Mounted while the popover is open, so its times follow the clock and reset on each open. */
 function SendLaterMenu(props: {
+  readonly blockedReason: string | null;
   readonly busy: boolean;
   readonly onSchedule: (runAt: Date, now: Date) => void;
 }) {
@@ -204,6 +209,11 @@ function SendLaterMenu(props: {
       <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
         <T>Send later</T>
       </p>
+      {props.blockedReason ? (
+        <p role="status" className="px-2 pb-2 text-sm text-foreground">
+          {props.blockedReason}
+        </p>
+      ) : null}
       {SEND_LATER_PRESETS.map((preset) => {
         const runAt = sendLaterPresetTime(preset.id, now);
         return (
@@ -241,7 +251,8 @@ function SendLaterMenu(props: {
             // The popup is portaled, but React events still bubble to the composer form.
             event.stopPropagation();
             event.preventDefault();
-            if (!event.repeat && customRunAt !== null) props.onSchedule(customRunAt, now);
+            if (!props.busy && !event.repeat && customRunAt !== null)
+              props.onSchedule(customRunAt, now);
           }}
         />
         <Button
@@ -265,9 +276,11 @@ function SendLaterMenu(props: {
             : "text-muted-foreground",
         )}
       >
-        {"problem" in custom
-          ? messages(CUSTOM_TIME_PROBLEMS[custom.problem])
-          : gt`Sends ${{ time: scheduledSendTimeLabel(custom.runAt.toISOString(), now.getTime()) }}`}
+        {props.blockedReason
+          ? null
+          : "problem" in custom
+            ? messages(CUSTOM_TIME_PROBLEMS[custom.problem])
+            : gt`Sends ${{ time: scheduledSendTimeLabel(custom.runAt.toISOString(), now.getTime()) }}`}
       </p>
     </div>
   );
