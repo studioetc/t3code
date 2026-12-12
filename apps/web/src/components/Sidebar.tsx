@@ -200,6 +200,12 @@ import {
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
+  DEFAULT_SIDEBAR_ACTIVE_THREAD_ORDER,
+  resolveActiveOrderedBySend,
+  SIDEBAR_ACTIVE_THREAD_ORDER_KEY,
+  SidebarActiveThreadOrder,
+} from "./sidebarActiveThreadOrder";
+import {
   applySidebarThreadDrop,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
@@ -500,6 +506,15 @@ function useSidebarThreads(input: {
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
     useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
+  const [activeThreadOrder] = useLocalStorage(
+    SIDEBAR_ACTIVE_THREAD_ORDER_KEY,
+    DEFAULT_SIDEBAR_ACTIVE_THREAD_ORDER,
+    SidebarActiveThreadOrder,
+  );
+  const activeOrderedBySend = resolveActiveOrderedBySend({
+    boringFolders: folderGroups !== null,
+    order: activeThreadOrder,
+  });
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -546,7 +561,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
+    sortActiveBySend: activeOrderedBySend,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -631,6 +646,7 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     threads,
+    activeOrderedBySend,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
@@ -1380,6 +1396,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
     pinnedKeysById,
     activeKeysById,
+    activeOrderedBySend,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -2443,6 +2460,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const outline = groupOutlines.get(activeKey);
     if (outline) {
       const pinned = target.section === "pinned";
+      if (!pinned && activeOrderedBySend) return null;
       const order = pinned ? target.pinnedOrder : target.activeOrder;
       const current = pinned ? pinnedKeys : activeKeys;
       if (order.every((key, index) => key === current[index])) return null;
@@ -2490,6 +2508,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
+      activeOrderedBySend,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (
@@ -2517,9 +2536,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (
         group === undefined ||
         target.section !== source ||
-        target.heir !== undefined ||
-        order.length !== current.length ||
-        order.some((key, index) => key !== current[index])
+        (!(activeOrderedBySend && source === "active") &&
+          (target.heir !== undefined ||
+            order.length !== current.length ||
+            order.some((key, index) => key !== current[index])))
       )
         return null;
     }
@@ -2570,7 +2590,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         plan.kind === "settle" ||
         (plan.kind === "move-active" && plan.unsnooze),
       order:
-        plan.kind === "settle"
+        plan.kind === "settle" || (activeOrderedBySend && target.section === "active")
           ? null
           : plan.kind !== "none"
             ? plan.order

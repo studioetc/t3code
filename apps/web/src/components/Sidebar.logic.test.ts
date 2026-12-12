@@ -601,6 +601,35 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
 
+    it("with last-sent order, moves nothing within Active but takes drops from other sections", () => {
+      const plan = (activeKey: string, activeSection: SidebarSection, overId: string) =>
+        planSidebarThreadDrop({
+          activeKey,
+          activeSection,
+          target: resolveSidebarDropTarget(items, activeKey, overId)!,
+          pinnedOrder: ["p1"],
+          activeOrder: ["a1", "a2"],
+          pinnedKeysById: new Map([["p1", "m"]]),
+          activeKeysById: new Map([
+            ["a1", "b"],
+            ["a2", "t"],
+          ]),
+          reorderableKeys: new Set(["p1", "a1", "a2", "s1"]),
+          activeOrderedBySend: true,
+        });
+      expect(plan("a2", "active", "a1")).toEqual({ kind: "none" });
+      expect(plan("p1", "pinned", "a2")).toMatchObject({
+        kind: "move-active",
+        assignments: [],
+        unpin: true,
+      });
+      expect(plan("s1", "settled", "a2")).toMatchObject({
+        kind: "move-active",
+        assignments: [],
+        unsettle: true,
+      });
+    });
+
     describe("thread groups", () => {
       const member = (key: string, group: string, hidden = false): SidebarListItem => ({
         kind: "thread",

@@ -3,6 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+import { ActiveThreadOrderSettings } from "./ActiveThreadOrderSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -1016,6 +1017,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <ActiveThreadOrderSettings />
       </SettingsSection>
 
       <SettingsSection id="confirmations" title={gt`Confirmations`}>

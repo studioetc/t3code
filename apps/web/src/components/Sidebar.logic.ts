@@ -584,6 +584,8 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  /** Active lists by last sent message: no moves within it, and a drop into it writes no key. */
+  readonly activeOrderedBySend?: boolean;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -711,13 +713,18 @@ export function planSidebarThreadDrop(input: {
       const order = target.activeOrder;
       if (
         activeSection === "active" &&
-        target.heir === undefined &&
-        order.length === activeOrder.length &&
-        order.every((key, index) => key === activeOrder[index])
+        (input.activeOrderedBySend ||
+          (target.heir === undefined &&
+            order.length === activeOrder.length &&
+            order.every((key, index) => key === activeOrder[index])))
       ) {
         return { kind: "none" };
       }
-      const assignments = arrange(order, activeKeysById);
+      const assignments = input.activeOrderedBySend
+        ? writable.has(activeKey)
+          ? []
+          : null
+        : arrange(order, activeKeysById);
       if (assignments === null) return { kind: "none" };
       return {
         kind: "move-active",

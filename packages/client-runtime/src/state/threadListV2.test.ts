@@ -1,9 +1,13 @@
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 // Through the entry apps import, which evaluates threadListV2.ts before threadList.ts.
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadList.ts";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  partitionThreadList,
+} from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
 const [pinned, active, working, settledOpen, settledOther] = previewThreads({
@@ -62,5 +66,82 @@ describe("buildThreadListV2Items", () => {
       "v2-settled-shelf",
       settledOpen!.id,
     ]);
+  });
+});
+
+describe("partitionThreadList Active order by last sent message", () => {
+  const at = (hour: number) => `2026-06-01T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  const shell = (
+    id: string,
+    hour: number,
+    overrides: Partial<NonNullable<typeof active>> = {},
+  ) => ({
+    ...active!,
+    id: ThreadId.make(id),
+    createdAt: at(hour),
+    updatedAt: at(hour),
+    latestUserMessageAt: at(hour),
+    latestUserAuthoredMessageAt: at(hour),
+    latestRun: null,
+    runtime: null,
+    activeOrderKey: null,
+    unsettledAt: null,
+    group: null,
+    ...overrides,
+  });
+  // The agent wakes the older thread and its run completes; the user wrote nothing new.
+  const agentRun = {
+    latestUserMessageAt: at(9),
+    updatedAt: at(10),
+    latestRun: {
+      runId: RunId.make("run:wake"),
+      status: "completed" as const,
+      requestedAt: at(9),
+      startedAt: at(9),
+      completedAt: at(10),
+      assistantMessageId: null,
+    },
+  };
+  const activeIds = (
+    threads: ReadonlyArray<ReturnType<typeof shell>>,
+    options: { readonly sortActiveBySend: boolean; readonly workingShelfEnabled: boolean },
+  ) =>
+    partitionThreadList({
+      threads,
+      now: NOW,
+      ...options,
+      isWorking: () => false,
+      inboxReturnAt: (thread) =>
+        thread.latestRun?.completedAt ? Date.parse(thread.latestRun.completedAt) : undefined,
+    }).activeThreads.map((thread) => thread.id);
+
+  it.each([false, true])("moves a thread only for a user reply (Working %s)", (working) => {
+    const newer = shell("newer", 5);
+    const replied = [shell("older", 1, { latestUserAuthoredMessageAt: at(9) }), newer];
+    const woken = [shell("older", 1, agentRun), newer];
+    const lastSent = { sortActiveBySend: true, workingShelfEnabled: working };
+    expect(activeIds(replied, lastSent)).toEqual(["older", "newer"]);
+    expect(activeIds(woken, lastSent)).toEqual(["newer", "older"]);
+    // Default keeps upstream order: a reply never moves a thread, and with Working on a return does.
+    const upstream = { sortActiveBySend: false, workingShelfEnabled: working };
+    expect(activeIds(replied, upstream)).toEqual(["newer", "older"]);
+    expect(activeIds(woken, upstream)).toEqual(working ? ["older", "newer"] : ["newer", "older"]);
+  });
+
+  it("keeps a group in Active at its last sent member while a member runs", () => {
+    const group = { id: "group-1", name: "Group" };
+    const threads = [
+      shell("member-1", 1, { group, ...agentRun }),
+      shell("member-2", 2, { group }),
+      shell("loose", 5),
+    ];
+    const ids = partitionThreadList({
+      threads,
+      now: NOW,
+      sortActiveBySend: true,
+      workingShelfEnabled: true,
+      isWorking: (thread) => thread.id === "member-1",
+    }).activeThreads.map((thread) => thread.id);
+    expect(ids).toEqual(["loose", "member-2", "member-1"]);
   });
 });
