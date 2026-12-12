@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -69,7 +69,8 @@ type SendAction = "send" | "cancel" | "edit";
 /** Send-later messages for this thread, shown above the composer until they are delivered. */
 export const ComposerScheduledSends = memo(function ComposerScheduledSends(props: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadId: ThreadId | null;
+  readonly projectId: ProjectId;
   /** False while the composer cannot take text, such as while a question is answering. */
   readonly canEdit: boolean;
   /** Adds the text to the open draft now; `undo` takes it back out if the draft is unchanged. */
@@ -104,13 +105,14 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
   const tasks = tasksQuery.data?.tasks ?? [];
   // Only a failed run needs the thread's messages, to tell a failed turn from a failed send.
   const projection = useQuietThreadProjection(
-    tasks.some((task) => task.threadId === props.threadId && task.lastRunStatus === "failed")
+    props.threadId !== null &&
+      tasks.some((task) => task.threadId === props.threadId && task.lastRunStatus === "failed")
       ? scopeThreadRef(environmentId, props.threadId)
       : null,
   )?.projection;
   const sends = threadScheduledSends(
     tasks,
-    props.threadId,
+    props,
     (id) => projection?.messages.some((message) => message.scheduledTaskId === id) === true,
   );
   const next = sends[0];

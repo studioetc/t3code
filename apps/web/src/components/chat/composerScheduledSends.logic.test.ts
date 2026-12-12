@@ -15,6 +15,8 @@ import {
 
 const threadId = ThreadId.make("thread-1");
 
+const target = { threadId, projectId: ProjectId.make("project") };
+
 function task(id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask {
   return {
     id: ScheduledTaskId.make("send-later-" + id),
@@ -42,6 +44,20 @@ function task(id: string, overrides: Partial<ScheduledTask> = {}): ScheduledTask
 }
 
 describe("threadScheduledSends", () => {
+  it("shows only new-thread schedules for the draft project", () => {
+    const fresh = task("first", { threadId: null, threadMode: "new_thread" });
+    const tasks = [
+      fresh,
+      task("other", { threadId: null, projectId: ProjectId.make("other") }),
+      task("bound"),
+      task("continue", { threadId: null, threadMode: "continue" }),
+    ];
+    expect(
+      threadScheduledSends(tasks, { ...target, threadId: null }, () => false).map((t) => t.id),
+    ).toEqual([fresh.id]);
+    expect(threadScheduledSends([fresh], target, () => false)).toEqual([]);
+  });
+
   it("lists this thread's send-later tasks by ID and date, preserving late failures", () => {
     const later = task("later", {
       title: "Renamed",
@@ -74,7 +90,7 @@ describe("threadScheduledSends", () => {
       sooner,
     ];
 
-    const sends = threadScheduledSends(tasks, threadId, (id) => id === turnFailed.id);
+    const sends = threadScheduledSends(tasks, target, (id) => id === turnFailed.id);
     expect(sends.map((send) => [send.id, send.state])).toEqual([
       [failed.id, "failed"],
       [sooner.id, "waiting"],
@@ -86,14 +102,14 @@ describe("threadScheduledSends", () => {
 
   it("blocks a retry for a message that reached the thread before its turn failed", () => {
     const failed = task("delivered", { enabled: false, nextRunAt: null, lastRunStatus: "failed" });
-    const [send] = threadScheduledSends([failed], threadId, () => true);
+    const [send] = threadScheduledSends([failed], target, () => true);
     if (!send) throw new Error("Expected a failed turn");
     expect(canSendAfterPause(send, failed)).toBe(false);
   });
 
   it("requires the same unmodified send after pausing", () => {
     const original = task("pending");
-    const [send] = threadScheduledSends([original], threadId, () => false);
+    const [send] = threadScheduledSends([original], target, () => false);
     if (!send) throw new Error("Expected a pending send");
     const paused = { ...original, enabled: false, nextRunAt: null };
     expect(canSendAfterPause(send, paused)).toBe(true);

@@ -165,15 +165,19 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 ## Send later
 
-In an existing thread, type a plain text message and choose the clock beside Send.
+Type a plain text message and choose the clock beside Send. In a new draft,
+choose a project and one model. T3 creates a fresh thread in that project when
+the message is due. In an existing thread, the message continues the conversation.
+
 Pick a preset or enter a local date and time and choose **Schedule**. The clock
 is hidden in the narrowest layout. Widen the composer if you can't see it.
 
-The message appears above the composer. Choose **Send now**, use the pencil to
+Pending messages appear above the composer. Open a new draft in the same project
+to see scheduled first messages. Choose **Send now**, use the pencil to
 move the message back into your draft, or choose **Cancel**. Editing removes
 the schedule, so pick a time again to reschedule.
 
-T3 runs the message as a one-time automation in this thread. The environment's
+T3 runs the message as a one-time automation. The environment's
 server needs to be running, and a busy thread queues the message. You can also
 find it under **Settings → Scheduled tasks**. If delivery is uncertain, check
 the thread before retrying. A failed turn with a visible message can be dismissed.

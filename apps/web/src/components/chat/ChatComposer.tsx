@@ -31,6 +31,7 @@ import {
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
 import type {
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   KeybindingCommand,
   AssistantCitation,
   ComposerContextId,
@@ -522,6 +523,7 @@ export interface ChatComposerProps {
   activeThreadModelSelection: ModelSelection | null | undefined;
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
+  scheduledWorkspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | null;
   projectName?: string | undefined;
 
   compactThreadUnavailable: boolean;
@@ -3373,34 +3375,66 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
 
+  const isNewSend = routeKind === "draft" && typeof composerDraftTarget === "string";
   const sendLaterThread =
     routeKind === "server" &&
     typeof composerDraftTarget !== "string" &&
     activeThread?.id === composerDraftTarget.threadId &&
     environmentId === composerDraftTarget.environmentId &&
-    threadHasStarted(activeThread)
+    activeThread.environmentId === environmentId
       ? activeThread
+      : null;
+  const destination = sendLaterThread
+    ? {
+        threadId: sendLaterThread.id,
+        projectId: sendLaterThread.projectId,
+        modelSelection: sendLaterThread.modelSelection,
+        runtimeMode: sendLaterThread.runtimeMode,
+        interactionMode: sendLaterThread.interactionMode,
+        workspaceStrategy: { type: "root" as const },
+      }
+    : isNewSend &&
+        activeProjectId &&
+        activeThread?.projectId === activeProjectId &&
+        activeThread.environmentId === environmentId &&
+        props.scheduledWorkspace
+      ? {
+          threadId: null,
+          projectId: activeProjectId,
+          modelSelection: selectedModelSelection,
+          runtimeMode: compatibleRuntimeMode,
+          interactionMode: activeThread.interactionMode,
+          workspaceStrategy: props.scheduledWorkspace,
+        }
       : null;
   const showSendLater =
     !hasBlockingComposerTopDrawer &&
     !isEditingQueuedMessage &&
     !isComposerPrimaryActionsCompact &&
     speechInput.state.phase === "idle";
-  const sendLaterDisabledReason = !canOperateThread
-    ? gt`You can’t send messages in this thread`
-    : !canInsertComposerText || isSendBusy || composerSendHeld || voiceInputActive
-      ? gt`Finish the current input first`
-      : !holdsNoAttachedContext ||
-          composerDraft.persistedAttachments.length > 0 ||
-          composerTerminalContexts.length > 0 ||
-          replyTo !== null ||
-          collectInlineContextIds(prompt).length > 0
-        ? gt`Send later supports text only`
-        : draftRunsLocally
-          ? gt`Local commands can’t be scheduled`
-          : !prompt.trim()
-            ? gt`Type a message to send later`
-            : null;
+  const sendLaterDisabledReason = (() => {
+    if (isNewSend) {
+      if (!activeProjectId) return gt`Choose a project to schedule a new thread`;
+      if (!props.scheduledWorkspace) return gt`Select a base branch to schedule a new worktree`;
+      if (multipleModelSelections !== null)
+        return gt`Choose a single model to schedule a new thread`;
+      if (noProviderAvailable) return gt`Choose an available provider`;
+      if (sendDisabledReason) return sendDisabledReason;
+    }
+    if (!canOperateThread) return gt`You can’t send messages in this thread`;
+    if (!canInsertComposerText || isSendBusy || composerSendHeld || voiceInputActive)
+      return gt`Finish the current input first`;
+    if (
+      !holdsNoAttachedContext ||
+      composerDraft.persistedAttachments.length > 0 ||
+      composerTerminalContexts.length > 0 ||
+      replyTo !== null ||
+      collectInlineContextIds(prompt).length > 0
+    )
+      return gt`Send later supports text only`;
+    if (draftRunsLocally) return gt`Local commands can’t be scheduled`;
+    return prompt.trim() ? null : gt`Type a message to send later`;
+  })();
 
   // Capture the actual store entry. Even typing and then undoing while saving creates a new draft.
   const readSendLaterDraft = () => {
@@ -4596,11 +4630,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
-          {sendLaterThread && !hasBlockingComposerTopDrawer ? (
+          {destination && !hasBlockingComposerTopDrawer ? (
             <ComposerScheduledSends
               key={composerDraftTargetKey}
               environmentId={environmentId}
-              threadId={sendLaterThread.id}
+              threadId={destination.threadId}
+              projectId={destination.projectId}
               canEdit={
                 canInsertComposerText &&
                 canOperateThread &&
@@ -5066,7 +5101,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <ComposerSendLaterButton
                         key={composerDraftTargetKey}
                         environmentId={environmentId}
-                        thread={sendLaterThread}
+                        destination={destination}
+                        projectName={projectName}
                         contentDisabledReason={sendLaterDisabledReason}
                         readDraft={readSendLaterDraft}
                       />

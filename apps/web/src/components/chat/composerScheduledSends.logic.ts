@@ -1,4 +1,4 @@
-import type { ScheduledTask, ThreadId } from "@t3tools/contracts";
+import type { ScheduledTask, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -17,13 +17,17 @@ export type VisibleScheduledSend = ScheduledSend & { readonly state: ScheduledSe
 // and never offer a second send when the message is already in the thread.
 export function threadScheduledSends(
   tasks: ReadonlyArray<ScheduledTask>,
-  threadId: ThreadId,
+  target: { readonly threadId: ThreadId | null; readonly projectId: ProjectId },
   isDelivered: (id: ScheduledTask["id"]) => boolean,
 ): ReadonlyArray<VisibleScheduledSend> {
   const visible: VisibleScheduledSend[] = [];
   for (const task of tasks) {
     if (
-      task.threadId !== threadId ||
+      task.threadId !== target.threadId ||
+      task.projectId !== target.projectId ||
+      (target.threadId === null &&
+        task.threadMode !== undefined &&
+        task.threadMode !== "new_thread") ||
       task.schedule.type !== "once" ||
       task.createdBy !== "user" ||
       !task.id.startsWith(SEND_LATER_ID_PREFIX)
@@ -49,6 +53,8 @@ export function canSendAfterPause(send: VisibleScheduledSend, paused: ScheduledT
     paused.id === send.id &&
     paused.createdAt === send.createdAt &&
     paused.threadId === send.threadId &&
+    paused.projectId === send.projectId &&
+    paused.threadMode === send.threadMode &&
     paused.threadMode === send.threadMode &&
     paused.gateScript === send.gateScript &&
     paused.prompt === send.prompt &&

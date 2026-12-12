@@ -934,3 +934,49 @@ it("a delegated thread names its source by the environment's current name in bot
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
 });
+
+it("schedules a draft as a fresh project thread without launching its reserved ID", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("schedule-first");
+  const threadId = ThreadId.make("reserved");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId,
+      envMode: "local",
+    });
+  const calls: unknown[] = [];
+  using _save = answerRpc(WS_METHODS.scheduledTasksUpsert, (input) => {
+    calls.push(input);
+    return Effect.succeed({ task: input });
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("Check later");
+  await page.getByRole("button", { name: "Send later" }).click();
+  await expect
+    .element(page.getByText("New thread in render", { exact: true }).first())
+    .toBeVisible();
+  await page.getByRole("button", { name: /In 5 minutes/ }).click();
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({
+    threadId: null,
+    threadMode: "new_thread",
+    projectId: PROJECT_ID,
+    prompt: "Check later",
+    schedule: { type: "once" },
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex" },
+  });
+  await vi.waitFor(() => expect(editor.element().textContent).not.toContain("Check later"));
+  expect(dispatchedCommands()).toHaveLength(0);
+});

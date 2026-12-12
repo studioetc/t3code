@@ -277,7 +277,10 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
-import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
+import {
+  readWorktreeBaseBranch,
+  useRememberedWorktreeRepositories,
+} from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
@@ -2707,6 +2710,12 @@ export default function ChatView(props: ChatViewProps) {
       ? (draftThread?.worktreeRepositories ?? rememberedWorktreeRepositories)
       : undefined,
   }).strategyRepositories;
+  const scheduledBaseRef =
+    isLocalDraftThread && activeProject && sendEnvMode === "worktree"
+      ? knownIsGitRepo === false
+        ? readWorktreeBaseBranch(activeProject) || "HEAD"
+        : activeThreadBranch
+      : null;
   const localCheckoutBranchMismatch = isServerThread
     ? resolveLocalCheckoutBranchMismatch({
         effectiveEnvMode: envMode,
@@ -4417,6 +4426,25 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 activeThreadModelSelection={activeThread?.modelSelection}
                                 activeProjectId={activeProject?.id ?? null}
+                                scheduledWorkspace={
+                                  !isLocalDraftThread || !activeProject
+                                    ? null
+                                    : activeWorktreePath
+                                      ? {
+                                          type: "existing_worktree",
+                                          worktreePath: activeWorktreePath,
+                                        }
+                                      : sendEnvMode !== "worktree" || activeProjectIsScratch
+                                        ? { type: "root" }
+                                        : scheduledBaseRef
+                                          ? {
+                                              type: "worktree",
+                                              baseRef: scheduledBaseRef,
+                                              startFromOrigin,
+                                              repositories: worktreeRepositories,
+                                            }
+                                          : null
+                                }
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}

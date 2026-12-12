@@ -4,6 +4,7 @@ import { ClockIcon } from "lucide-react";
 import { memo, useId, useRef, useState } from "react";
 import {
   ScheduledTaskId,
+  type ThreadId,
   type EnvironmentId,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
@@ -17,7 +18,7 @@ import { cn, randomUUID } from "../../lib/utils";
 import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { Thread } from "../../types";
+
 import { toDateTimeLocalValue } from "../settings/scheduledTasksSettings.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -37,21 +38,24 @@ import {
 
 const keepFocus = (event: React.PointerEvent) => event.preventDefault();
 
-/**
- * Schedules the composer text into this thread as a one-time scheduled task. The server
- * queues it behind any running turn when it fires.
- */
+/** A draft has a reserved ID, but only a server thread can be continued. */
 export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(props: {
   readonly environmentId: EnvironmentId;
-  /** Null on a new-thread draft, which has no server thread to bind to yet. */
-  readonly thread: Thread | null;
+  readonly destination:
+    | (Pick<
+        ScheduledTaskUpsertInput,
+        "projectId" | "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
+      > & { threadId: ThreadId | null })
+    | null;
+  readonly projectName?: string | undefined;
   /** Why the composer content cannot be sent later, such as attachments. */
   readonly contentDisabledReason: string | null;
   /** Reads the draft now; `clearIfUnchanged` empties that same draft later if it still holds `prompt`. */
   readonly readDraft: () => { readonly prompt: string; readonly clearIfUnchanged: () => void };
 }) {
   const gt = useGT();
-  const { environmentId, thread } = props;
+  const { environmentId, destination } = props;
+  const newThread = destination?.threadId === null;
   const environment = useEnvironment(environmentId);
   const canSchedule = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
@@ -73,8 +77,8 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
   const supportsOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true;
   const disabledReason =
-    thread === null
-      ? gt`Send a first message before scheduling more`
+    destination === null
+      ? (props.contentDisabledReason ?? gt`Wait for the project or thread to load`)
       : !connected
         ? gt`Environment disconnected`
         : !canSchedule
@@ -85,7 +89,7 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
   const disabled = disabledReason !== null || busy;
 
   const schedule = async (runAt: Date, now: Date) => {
-    if (submissionPending.current || thread === null || disabledReason !== null) return;
+    if (submissionPending.current || destination === null || disabledReason !== null) return;
     const draft = props.readDraft();
     const prompt = draft.prompt.trim();
     if (!prompt) return;
@@ -96,7 +100,12 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
       return;
     }
     const runAtIso = runAt.toISOString();
-    const attemptKey = JSON.stringify([environmentId, thread.id, prompt]);
+    const attemptKey = JSON.stringify([
+      environmentId,
+      destination.projectId,
+      destination.threadId,
+      prompt,
+    ]);
     const id =
       attemptRef.current?.key === attemptKey
         ? attemptRef.current.id
@@ -108,14 +117,8 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
       prompt,
       enabled: true,
       schedule: { type: "once", runAt: runAtIso },
-      projectId: thread.projectId,
-      threadId: thread.id,
-      threadMode: "continue",
-      // Bound tasks run in their thread's checkout and settings; these only satisfy the schema.
-      workspaceStrategy: { type: "root" },
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
+      ...destination,
+      threadMode: newThread ? "new_thread" : "continue",
       creationSource: "web",
     };
     submissionPending.current = true;
@@ -142,7 +145,7 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: gt`Message scheduled`,
+        title: newThread ? gt`New thread scheduled` : gt`Message scheduled`,
         description: scheduledSendTimeLabel(runAtIso, now.getTime()),
       }),
     );
@@ -171,6 +174,13 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
       </Tooltip>
       <PopoverPopup side="top" align="end" padding="compact" {...menuProps}>
         <SendLaterMenu
+          heading={
+            newThread
+              ? props.projectName
+                ? gt`New thread in ${{ project: props.projectName }}`
+                : gt`Schedule a new thread`
+              : gt`Send later`
+          }
           blockedReason={disabledReason}
           busy={disabled}
           onSchedule={(runAt, now) => void schedule(runAt, now)}
@@ -188,6 +198,7 @@ const CUSTOM_TIME_PROBLEMS = {
 
 /** Mounted while the popover is open, so its times follow the clock and reset on each open. */
 function SendLaterMenu(props: {
+  readonly heading: string;
   readonly blockedReason: string | null;
   readonly busy: boolean;
   readonly onSchedule: (runAt: Date, now: Date) => void;
@@ -206,9 +217,7 @@ function SendLaterMenu(props: {
 
   return (
     <div className="flex w-72 flex-col gap-0.5">
-      <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-        <T>Send later</T>
-      </p>
+      <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{props.heading}</p>
       {props.blockedReason ? (
         <p role="status" className="px-2 pb-2 text-sm text-foreground">
           {props.blockedReason}
