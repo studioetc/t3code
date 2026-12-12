@@ -163,6 +163,21 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 
 If you stop the agent or the server restarts, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 
+## Send later
+
+In an existing thread, type a plain text message and choose the clock beside Send.
+Pick a preset or enter a local date and time and choose **Schedule**. The clock
+is hidden in the narrowest layout. Widen the composer if you can't see it.
+
+The message appears above the composer. Choose **Send now**, use the pencil to
+move the message back into your draft, or choose **Cancel**. Editing removes
+the schedule, so pick a time again to reschedule.
+
+T3 runs the message as a one-time automation in this thread. The environment's
+server needs to be running, and a busy thread queues the message. You can also
+find it under **Settings → Scheduled tasks**. If delivery is uncertain, check
+the thread before retrying. A failed turn with a visible message can be dismissed.
+
 ## Commands and skills
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
