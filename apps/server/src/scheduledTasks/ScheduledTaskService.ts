@@ -717,6 +717,7 @@ export const layer = Layer.effect(
     const saveTask = (
       task: ScheduledTask,
       requireExisting: boolean,
+      pendingEdit: { readonly updatedAt: string; readonly now: string } | null,
       /** The schedule this save read, when it left the schedule unchanged. */
       keptSchedule: ScheduledTask["schedule"] | null,
       /** The thread this save unbinds; any other stored thread is kept. */
@@ -824,6 +825,12 @@ export const layer = Layer.effect(
             WHEN ${webhook.secretChanged ? 1 : 0} = 1 THEN excluded.webhook_secret
             ELSE scheduled_tasks.webhook_secret
           END
+        WHERE ${pendingEdit === null ? 1 : 0} = 1
+           OR (scheduled_tasks.updated_at = ${pendingEdit?.updatedAt ?? null}
+               AND scheduled_tasks.enabled = 1
+               AND scheduled_tasks.last_run_status != 'running'
+               AND scheduled_tasks.next_run_at > ${pendingEdit?.now ?? null}
+               AND json_extract(scheduled_tasks.schedule_json, '$.type') = 'once')
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -832,7 +839,12 @@ export const layer = Layer.effect(
         Effect.flatMap((rows) =>
           rows.length > 0
             ? Effect.void
-            : taskError("Schedule task not found.", { taskId: task.id }),
+            : taskError(
+                pendingEdit === null
+                  ? "Schedule task not found."
+                  : "This scheduled send changed or is no longer waiting.",
+                { taskId: task.id },
+              ),
         ),
       );
 
@@ -849,7 +861,12 @@ export const layer = Layer.effect(
           ),
         );
 
-    const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
+    const markRunning = (
+      id: ScheduledTaskId,
+      startedAtIso: string,
+      webhookDeliveryId?: string,
+      expected?: ScheduledTask,
+    ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
@@ -860,13 +877,20 @@ export const layer = Layer.effect(
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
         WHERE task_id = ${id}
+          AND (${expected === undefined ? 1 : 0} = 1
+            OR (created_at = ${expected?.createdAt ?? null}
+              AND updated_at = ${expected?.updatedAt ?? null}
+              AND prompt = ${expected?.prompt ?? null}
+              AND next_run_at IS ${expected?.nextRunAt ?? null}))
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 ? Effect.void : taskError("Schedule task not found.", { taskId: id }),
+          rows.length > 0 || expected !== undefined
+            ? Effect.succeed(rows.length > 0)
+            : taskError("Schedule task not found.", { taskId: id }),
         ),
       );
 
@@ -1288,8 +1312,22 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
-        else
+        if (webhook === undefined) {
+          const claimed = yield* markRunning(
+            active.id,
+            startedAtIso,
+            undefined,
+            active.schedule.type === "once" ? active : undefined,
+          );
+          if (!claimed) {
+            if (trigger === "manual") {
+              return yield* taskError("Scheduled send changed before it could run.", {
+                taskId: active.id,
+              });
+            }
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        } else
           yield* sql
             .withTransaction(
               Effect.gen(function* () {
@@ -1928,9 +1966,14 @@ export const layer = Layer.effect(
         runCount: existingTask?.runCount ?? 0,
         ...(gateScript == null ? {} : { gateScript }),
       };
+      const pendingEdit =
+        input.expectedPendingUpdatedAt === undefined
+          ? null
+          : { updatedAt: input.expectedPendingUpdatedAt, now: iso(yield* localNow) };
       yield* saveTask(
         task,
-        input.requireExisting === true,
+        input.requireExisting === true || pendingEdit !== null,
+        pendingEdit,
         scheduleUnchanged ? existingTask.schedule : null,
         threadId === null && input.unbindThread === true ? (existingTask?.threadId ?? null) : null,
         webhook,

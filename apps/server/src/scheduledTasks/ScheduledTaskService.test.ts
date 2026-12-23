@@ -648,7 +648,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
-    const sent = yield* Ref.make("");
+    const sent = yield* Ref.make({ messageId: "", text: "" });
     const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
@@ -656,12 +656,15 @@ it.effect("a one-time task is removed once its turn completes", () =>
           ManagedPolicy.layerTest(),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
+            sendToThread: (input) =>
+              Ref.set(sent, { messageId: input.messageId, text: input.text }).pipe(
+                Effect.as({} as never),
+              ),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
-                (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
+                ({ messageId }) => ({ runs: [{ ...run, userMessageId: messageId }] }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
@@ -680,7 +683,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
     );
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert({
+      const input = {
         id: ScheduledTaskId.make("task:once"),
         title: "Release notes",
         prompt: "Draft the release notes",
@@ -692,7 +695,17 @@ it.effect("a one-time task is removed once its turn completes", () =>
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
-      });
+      } as const;
+      const { task } = yield* service.upsert(input);
+      yield* TestClock.adjust("1 second");
+      const editedInput = {
+        ...input,
+        prompt: "Draft the edited release notes",
+        expectedPendingUpdatedAt: task.updatedAt,
+      };
+      const { task: edited } = yield* service.upsert(editedInput);
+      assert.equal(edited.nextRunAt, task.nextRunAt);
+      assert.isTrue(yield* Effect.isFailure(service.upsert(editedInput)));
       const dispatched = service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
         Stream.filter((current) => current?.lastRunStatus === "succeeded"),
@@ -706,7 +719,18 @@ it.effect("a one-time task is removed once its turn completes", () =>
       const gone = yield* Effect.forkChild(removed);
       yield* TestClock.adjust("2 minutes");
       // The dispatch alone keeps it: the turn can still fail.
-      assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
+      const completed = Option.getOrThrow(yield* Fiber.join(recorded));
+      assert.isNotNull(completed);
+      assert.isNull(completed?.nextRunAt);
+      assert.equal((yield* Ref.get(sent)).text, editedInput.prompt);
+      assert.isTrue(
+        yield* Effect.isFailure(
+          service.upsert({
+            ...editedInput,
+            expectedPendingUpdatedAt: completed!.updatedAt,
+          }),
+        ),
+      );
       yield* Deferred.succeed(ended, undefined);
       yield* Fiber.join(gone);
       assert.lengthOf((yield* service.list()).tasks, 0);

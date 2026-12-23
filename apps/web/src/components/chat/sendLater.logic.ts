@@ -66,3 +66,18 @@ export function sendLaterTitle(prompt: string): string {
       : text.join("");
   return m(msg`Send later: ${{ head }}`);
 }
+
+const lastScheduledTimes = new Map<string, string>();
+
+export function rememberSendLaterTime(targetKey: string, runAt: string) {
+  const now = Date.now();
+  for (const [key, time] of lastScheduledTimes) {
+    if (Date.parse(time) <= now) lastScheduledTimes.delete(key);
+  }
+  lastScheduledTimes.set(targetKey, runAt);
+}
+
+export function initialSendLaterTime(targetKey: string, now: Date): Date {
+  const saved = lastScheduledTimes.get(targetKey);
+  return saved && Date.parse(saved) > Date.now() ? new Date(saved) : sendLaterPresetTime("1h", now);
+}

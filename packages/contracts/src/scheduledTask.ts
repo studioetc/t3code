@@ -297,6 +297,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
     description:
       "Reject the save if the task no longer exists, for edits based on an earlier read.",
   }),
+  /** Only update a pending one-time send if it still matches the version opened for editing. */
+  expectedPendingUpdatedAt: Schema.optional(IsoDateTime),
   commandId: Schema.optional(CommandId),
   title: TrimmedNonEmptyString,
   prompt: TrimmedNonEmptyString,

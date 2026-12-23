@@ -18,10 +18,22 @@ import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { toDateTimeLocalValue } from "../settings/scheduledTasksSettings.logic";
 import { ScheduledRelativeLabel } from "../settings/ScheduledRelativeLabel";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { parseSendLaterLocalInput, rememberSendLaterTime } from "./sendLater.logic";
 import { ComposerBanner } from "./ComposerBanner";
 import {
   canSendAfterPause,
@@ -69,6 +81,7 @@ type SendAction = "send" | "cancel" | "edit";
 /** Send-later messages for this thread, shown above the composer until they are delivered. */
 export const ComposerScheduledSends = memo(function ComposerScheduledSends(props: {
   readonly environmentId: EnvironmentId;
+  readonly targetKey: string;
   readonly threadId: ThreadId | null;
   readonly projectId: ProjectId;
   /** False while the composer cannot take text, such as while a question is answering. */
@@ -86,6 +99,12 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
   const canOperate = useAtomValue(
     serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId),
   );
+  const canSaveEdit = useAtomValue(
+    serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
+  );
+  const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    label: "scheduled send edit",
+  });
   const tasksQuery = useEnvironmentQuery(
     supportsOnce ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} }) : null,
   );
@@ -100,6 +119,7 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
   });
   const [busy, setBusy] = useState<{ id: ScheduledTaskId; action: SendAction } | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState<VisibleScheduledSend | null>(null);
   const listId = useId();
 
   const tasks = tasksQuery.data?.tasks ?? [];
@@ -116,7 +136,6 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
     (id) => projection?.messages.some((message) => message.scheduledTaskId === id) === true,
   );
   const next = sends[0];
-  if (next === undefined) return null;
 
   const withBusy = async (
     send: VisibleScheduledSend,
@@ -176,10 +195,43 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
       );
     });
 
+  const saveEdit = (send: VisibleScheduledSend, prompt: string, runAt: string) =>
+    withBusy(send, "edit", async () => {
+      const result = await upsertTask({
+        environmentId,
+        input: {
+          id: send.id,
+          requireExisting: true,
+          expectedPendingUpdatedAt: send.updatedAt,
+          title: send.title,
+          prompt,
+          enabled: true,
+          schedule: { type: "once", runAt },
+          threadId: send.threadId,
+          threadMode: send.threadMode,
+          projectId: send.projectId,
+          workspaceStrategy: send.workspaceStrategy,
+          modelSelection: send.modelSelection,
+          runtimeMode: send.runtimeMode,
+          interactionMode: send.interactionMode,
+          creationSource: send.creationSource,
+        },
+      });
+      if (!settled(result, gt`Could not save scheduled send`)) return;
+      rememberSendLaterTime(props.targetKey, runAt);
+      setEditing(null);
+      toastManager.add(stackedThreadToast({ type: "success", title: gt`Scheduled send updated` }));
+    });
+
   // The text lands in the composer before the delete, so a failed delete loses nothing.
   const edit = (send: VisibleScheduledSend) =>
     withBusy(send, "edit", async () => {
-      if (!props.canEdit || !(await pauseUnchanged(send))) return;
+      if (!props.canEdit) return;
+      if (send.state === "waiting") {
+        setEditing(send);
+        return;
+      }
+      if (!(await pauseUnchanged(send))) return;
       const restored = props.onEdit(send.prompt);
       const removed = await deleteTask({ environmentId, input: { id: send.id } });
       if (removed._tag === "Success") return;
@@ -195,7 +247,18 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
   const showRows = !collapsible || expanded;
   const actionsDisabled = busy !== null || !connected;
 
-  return (
+  const editor =
+    editing === null ? null : (
+      <ScheduledSendEditor
+        key={editing.id}
+        send={editing}
+        busy={busy !== null}
+        canSave={connected && canSaveEdit}
+        onClose={() => setEditing(null)}
+        onSave={(prompt, runAt) => void saveEdit(editing, prompt, runAt)}
+      />
+    );
+  const banner = next && (
     <ComposerBanner.Attachment data-composer-scheduled-sends="true">
       <ComposerBanner.Root density="comfortable" data-chat-composer-collapsed-controls="true">
         {canOperate && (!connected || !props.canEdit) ? (
@@ -311,7 +374,9 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
                                   size="icon-xs"
                                   variant="ghost-muted"
                                   aria-label={gt`Edit scheduled send: ${{ name }}`}
-                                  disabled={actionsDisabled || !props.canEdit}
+                                  disabled={
+                                    actionsDisabled || !props.canEdit || (waiting && !canSaveEdit)
+                                  }
                                   onClick={() => void edit(send)}
                                 />
                               }
@@ -319,7 +384,7 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
                               <PencilIcon />
                             </TooltipTrigger>
                             <TooltipPopup>
-                              <T>Move back to the composer</T>
+                              {waiting ? gt`Edit scheduled send` : gt`Move back to the composer`}
                             </TooltipPopup>
                           </Tooltip>
                           <Button
@@ -360,4 +425,94 @@ export const ComposerScheduledSends = memo(function ComposerScheduledSends(props
       </ComposerBanner.Root>
     </ComposerBanner.Attachment>
   );
+  return (
+    <>
+      {editor}
+      {banner}
+    </>
+  );
 });
+
+function ScheduledSendEditor(props: {
+  readonly send: VisibleScheduledSend;
+  readonly busy: boolean;
+  readonly canSave: boolean;
+  readonly onClose: () => void;
+  readonly onSave: (prompt: string, runAt: string) => void;
+}) {
+  const gt = useGT();
+  const nowMinute = useNowMinute();
+  const [prompt, setPrompt] = useState(props.send.prompt);
+  const originalRunAt = props.send.schedule.runAt;
+  const originalLocal = toDateTimeLocalValue(new Date(originalRunAt));
+  const [localTime, setLocalTime] = useState(originalLocal);
+  const now = new Date(`${nowMinute}:00.000Z`);
+  const parsed = parseSendLaterLocalInput(localTime, now);
+  // Reuse the stored instant when the picker has not changed, including at a DST overlap.
+  const runAt =
+    localTime === originalLocal
+      ? originalRunAt
+      : "runAt" in parsed
+        ? parsed.runAt.toISOString()
+        : null;
+  const id = useId();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !props.busy) props.onClose();
+      }}
+    >
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>{gt`Edit scheduled send`}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel className="flex flex-col gap-3">
+          <Textarea
+            rows={4}
+            aria-label={gt`Message`}
+            value={prompt}
+            disabled={props.busy}
+            onChange={(event) => setPrompt(event.target.value)}
+          />
+          <label className="flex flex-col gap-1 text-sm" htmlFor={id}>
+            {gt`Custom send time`}
+            <Input
+              id={id}
+              type="datetime-local"
+              nativeInput
+              min={toDateTimeLocalValue(now)}
+              disabled={props.busy}
+              value={localTime}
+              onChange={(event) => setLocalTime(event.target.value)}
+            />
+          </label>
+          {runAt === null ? (
+            <p
+              role="status"
+              className="text-sm text-destructive"
+            >{gt`Pick a time in the future`}</p>
+          ) : null}
+        </DialogPanel>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={props.busy} onClick={props.onClose}>
+            <T>Cancel</T>
+          </Button>
+          <Button
+            type="button"
+            disabled={props.busy || !props.canSave || !prompt.trim() || runAt === null}
+            onClick={() => {
+              if (runAt !== null && Date.parse(runAt) > Date.now()) {
+                props.onSave(prompt.trim(), runAt);
+              } else {
+                reportFailure(gt`Could not save scheduled send`, gt`Pick a time in the future`);
+              }
+            }}
+          >
+            <T>Save</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}

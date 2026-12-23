@@ -31,7 +31,9 @@ import { scheduledSendTimeLabel, sendClockTime } from "./composerScheduledSends.
 import {
   SEND_LATER_ID_PREFIX,
   SEND_LATER_PRESETS,
+  initialSendLaterTime,
   parseSendLaterLocalInput,
+  rememberSendLaterTime,
   sendLaterPresetTime,
   sendLaterTitle,
 } from "./sendLater.logic";
@@ -41,6 +43,7 @@ const keepFocus = (event: React.PointerEvent) => event.preventDefault();
 /** A draft has a reserved ID, but only a server thread can be continued. */
 export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(props: {
   readonly environmentId: EnvironmentId;
+  readonly targetKey: string;
   readonly destination:
     | (Pick<
         ScheduledTaskUpsertInput,
@@ -139,6 +142,10 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
       }
       return;
     }
+    rememberSendLaterTime(
+      props.targetKey,
+      result.value.task.schedule.type === "once" ? result.value.task.schedule.runAt : runAtIso,
+    );
     attemptRef.current = null;
     setOpen(false);
     draft.clearIfUnchanged();
@@ -173,18 +180,21 @@ export const ComposerSendLaterButton = memo(function ComposerSendLaterButton(pro
         <TooltipPopup>{disabledReason ?? gt`Send later`}</TooltipPopup>
       </Tooltip>
       <PopoverPopup side="top" align="end" padding="compact" {...menuProps}>
-        <SendLaterMenu
-          heading={
-            newThread
-              ? props.projectName
-                ? gt`New thread in ${{ project: props.projectName }}`
-                : gt`Schedule a new thread`
-              : gt`Send later`
-          }
-          blockedReason={disabledReason}
-          busy={disabled}
-          onSchedule={(runAt, now) => void schedule(runAt, now)}
-        />
+        {open ? (
+          <SendLaterMenu
+            targetKey={props.targetKey}
+            heading={
+              newThread
+                ? props.projectName
+                  ? gt`New thread in ${{ project: props.projectName }}`
+                  : gt`Schedule a new thread`
+                : gt`Send later`
+            }
+            blockedReason={disabledReason}
+            busy={disabled}
+            onSchedule={(runAt, now) => void schedule(runAt, now)}
+          />
+        ) : null}
       </PopoverPopup>
     </Popover>
   );
@@ -199,6 +209,7 @@ const CUSTOM_TIME_PROBLEMS = {
 /** Mounted while the popover is open, so its times follow the clock and reset on each open. */
 function SendLaterMenu(props: {
   readonly heading: string;
+  readonly targetKey: string;
   readonly blockedReason: string | null;
   readonly busy: boolean;
   readonly onSchedule: (runAt: Date, now: Date) => void;
@@ -209,7 +220,7 @@ function SendLaterMenu(props: {
   // Labels and clicks share this instant, so a preset sends at the time it shows.
   const now = new Date(`${nowMinute}:00.000Z`);
   const [customValue, setCustomValue] = useState(() =>
-    toDateTimeLocalValue(sendLaterPresetTime("1h", now)),
+    toDateTimeLocalValue(initialSendLaterTime(props.targetKey, now)),
   );
   const hintId = useId();
   const custom = parseSendLaterLocalInput(customValue, now);

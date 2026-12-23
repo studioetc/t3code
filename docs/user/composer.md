@@ -165,7 +165,7 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 ## Send later
 
-Type a plain text message and choose the clock beside Send. In a new draft,
+Type a message and choose the clock beside Send. Markdown and web links are supported. In a new draft,
 choose a project and one model. T3 creates a fresh thread in that project when
 the message is due. In an existing thread, the message continues the conversation.
 
@@ -173,9 +173,13 @@ Pick a preset or enter a local date and time and choose **Schedule**. The clock
 is hidden in the narrowest layout. Widen the composer if you can't see it.
 
 Pending messages appear above the composer. Open a new draft in the same project
-to see scheduled first messages. Choose **Send now**, use the pencil to
-move the message back into your draft, or choose **Cancel**. Editing removes
-the schedule, so pick a time again to reschedule.
+to see scheduled first messages. Use the pencil to edit a pending message. The
+editor opens at its scheduled date and time. **Save** keeps that time unless
+you change it, and the original message can still send if its time arrives
+before you save. Use **Send now** to send early or **Cancel** to remove the send.
+
+For a new scheduled message, the custom time picker reuses the last time you
+saved in that composer during this session while it is still in the future.
 
 T3 runs the message as a one-time automation. The environment's
 server needs to be running, and a busy thread queues the message. You can also

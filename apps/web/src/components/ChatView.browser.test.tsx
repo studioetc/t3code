@@ -1,6 +1,14 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
+  ScheduledTaskId,
+  ThreadId,
+  WS_METHODS,
+  type ScheduledTask,
+  type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -9,6 +17,8 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { toDateTimeLocalValue } from "~/components/settings/scheduledTasksSettings.logic";
+import appStyles from "~/index.css?inline";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -17,6 +27,8 @@ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/compo
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -949,6 +961,9 @@ it("schedules a draft as a fresh project thread without launching its reserved I
       threadId,
       envMode: "local",
     });
+  const prompt =
+    "Check **later** ![photo](https://example.com/photo.jpg) [previous photo](t3-context://v1/image/ctx_missing)";
+  useComposerDraftStore.getState().setPrompt(draftId, prompt);
   const calls: unknown[] = [];
   using _save = answerRpc(WS_METHODS.scheduledTasksUpsert, (input) => {
     calls.push(input);
@@ -960,8 +975,6 @@ it("schedules a draft as a fresh project thread without launching its reserved I
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  await userEvent.click(editor);
-  await userEvent.keyboard("Check later");
   await page.getByRole("button", { name: "Send later" }).click();
   await expect
     .element(page.getByText("New thread in render", { exact: true }).first())
@@ -972,11 +985,97 @@ it("schedules a draft as a fresh project thread without launching its reserved I
     threadId: null,
     threadMode: "new_thread",
     projectId: PROJECT_ID,
-    prompt: "Check later",
+    prompt,
     schedule: { type: "once" },
     workspaceStrategy: { type: "root" },
     modelSelection: { instanceId: "codex" },
   });
-  await vi.waitFor(() => expect(editor.element().textContent).not.toContain("Check later"));
+  await vi.waitFor(() => expect(editor.element().textContent).not.toContain("Check"));
   expect(dispatchedCommands()).toHaveLength(0);
+});
+
+it("edits a pending send in place and remembers its send time", async () => {
+  // Dialog pointer hit-testing needs the app's stacking styles.
+  const stylesheet = document.createElement("style");
+  stylesheet.textContent = appStyles;
+  document.head.append(stylesheet);
+  using _styles = { [Symbol.dispose]: () => stylesheet.remove() };
+  const thread = threadWithHistory("scheduled-edit", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const runAt = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 2 * 60 * 60_000);
+  const stamp = new Date().toISOString();
+  const task: ScheduledTask = {
+    id: ScheduledTaskId.make("send-later-edit-test"),
+    title: "Scheduled message",
+    prompt: "Original message",
+    enabled: true,
+    schedule: { type: "once", runAt: runAt.toISOString() },
+    projectId: PROJECT_ID,
+    threadId: thread.id,
+    threadMode: "continue",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: stamp,
+    updatedAt: stamp,
+    nextRunAt: runAt.toISOString(),
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  };
+  using _list = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
+    Stream.concat(Stream.succeed({ tasks: [task] }), Stream.never),
+  );
+  const calls: ScheduledTaskUpsertInput[] = [];
+  using _save = answerRpc(WS_METHODS.scheduledTasksUpsert, (input: ScheduledTaskUpsertInput) => {
+    calls.push(input);
+    return Effect.succeed({ task: { ...task, prompt: input.prompt } });
+  });
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  useComposerDraftStore.getState().setPrompt(threadRef, "Unrelated draft");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  // Earlier chat fixtures may still own the cached scheduled-task subscription.
+  await act(() =>
+    appAtomRegistry.refresh(
+      serverEnvironment.scheduledTasksLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+    ),
+  );
+  await expect.element(page.getByText("Original message", { exact: true }).first()).toBeVisible();
+  const edit = page.getByRole("button", { name: /^Edit scheduled send/ });
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Edit scheduled send" });
+  await expect
+    .element(dialog.getByLabelText("Custom send time"))
+    .toHaveValue(toDateTimeLocalValue(runAt));
+  await dialog.getByRole("textbox", { name: "Message" }).fill("Edited message");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(calls).toMatchObject([
+    {
+      id: task.id,
+      expectedPendingUpdatedAt: stamp,
+      prompt: "Edited message",
+      schedule: task.schedule,
+    },
+  ]);
+  expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe(
+    "Unrelated draft",
+  );
+  await page.getByRole("button", { name: "Send later", exact: true }).click();
+  await expect
+    .element(page.getByLabelText("Custom send time"))
+    .toHaveValue(toDateTimeLocalValue(runAt));
 });

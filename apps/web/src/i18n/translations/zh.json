@@ -21844,5 +21844,12 @@
   "020d18c320e5dd3f": "下移",
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
-  "a9de1f058a7e1f55": ["输出：", ["tokens"]]
+  "a9de1f058a7e1f55": ["输出：", ["tokens"]],
+  "03d69e04b978decb": "Pick a time in the future",
+  "1fa4b4317cad5d84": "Move back to the composer",
+  "239e02315a53e240": "Message",
+  "2fe39d4cf09e2e93": "Could not save scheduled send",
+  "3417a369d58f85a0": "Edit scheduled send",
+  "a5a6e70e9b1f0b1a": "Custom send time",
+  "f4b0ca4959c72639": "Scheduled send updated"
 }

@@ -3428,8 +3428,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !holdsNoAttachedContext ||
       composerDraft.persistedAttachments.length > 0 ||
       composerTerminalContexts.length > 0 ||
-      replyTo !== null ||
-      collectInlineContextIds(prompt).length > 0
+      replyTo !== null
     )
       return gt`Send later supports text only`;
     if (draftRunsLocally) return gt`Local commands can’t be scheduled`;
@@ -4633,6 +4632,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           {destination && !hasBlockingComposerTopDrawer ? (
             <ComposerScheduledSends
               key={composerDraftTargetKey}
+              targetKey={composerDraftTargetKey}
               environmentId={environmentId}
               threadId={destination.threadId}
               projectId={destination.projectId}
@@ -5100,6 +5100,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {showSendLater ? (
                       <ComposerSendLaterButton
                         key={composerDraftTargetKey}
+                        targetKey={composerDraftTargetKey}
                         environmentId={environmentId}
                         destination={destination}
                         projectName={projectName}
